@@ -10,7 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 class BotAccessibilityService : AccessibilityService() {
 
     private val handler = Handler(Looper.getMainLooper())
-    private val greetedNames = mutableSetOf<String>()
+    private val processedProfiles = mutableSetOf<String>()
     private var lastActionTime = 0L
 
     override fun onServiceConnected() {
@@ -19,7 +19,9 @@ class BotAccessibilityService : AccessibilityService() {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
-        if (event == null || !BotConfig.isRunning) return
+        if (event == null) return
+        BotConfig.load(this)
+        if (!BotConfig.isRunning) return
 
         val pkg = event.packageName?.toString()?.lowercase() ?: return
         if (!pkg.contains("michat")) return
@@ -29,22 +31,65 @@ class BotAccessibilityService : AccessibilityService() {
 
         val root = rootInActiveWindow ?: return
 
+        // 1. 若当前已在打招呼/添加好友输入框页面，直接填话术并发送
         if (trySendGreetingOrWelcome(root)) {
             lastActionTime = now
             return
         }
 
-        if (tryClickByText(root, listOf("打招呼", "Say Hi", "Say hi", "Send Greeting", "招呼"))) {
-            lastActionTime = now
-            return
+        // 2. 若在个人资料页：先检查简介/签名是否满足“中文 + 自定义关键词”
+        if (isProfilePage(root)) {
+            val bioText = extractBioText(root)
+            val profileKey = bioText.ifEmpty { root.hashCode().toString() }
+            if (!passesGreetingFilter(bioText)) {
+                processedProfiles.add(profileKey)
+                performGlobalAction(GLOBAL_ACTION_BACK)
+                lastActionTime = now
+                return
+            }
+            if (tryClickByText(root, listOf("添加好友", "加好友", "Add Friend", "Add", "打招呼", "Say Hi", "Say hi"))) {
+                processedProfiles.add(profileKey)
+                lastActionTime = now
+                return
+            }
         }
 
+        // 3. 在附近的人列表里：优先看列表项是否满足“中文 + 自定义关键词”，不满足直接跳过
         if (tryClickNextNearbyUser(root)) {
             lastActionTime = now
         }
     }
 
     override fun onInterrupt() {}
+
+    private fun passesGreetingFilter(text: String): Boolean {
+        if (BotConfig.requireChineseBio && !BotConfig.containsChinese(text)) {
+            return false
+        }
+        return BotConfig.matchesGreetingFilterKeywords(text)
+    }
+
+    private fun isProfilePage(root: AccessibilityNodeInfo): Boolean {
+        val keywords = listOf("添加好友", "加好友", "Add Friend", "个性签名", "简介", "Bio", "About")
+        return keywords.any { !root.findAccessibilityNodeInfosByText(it).isNullOrEmpty() }
+    }
+
+    private fun extractBioText(root: AccessibilityNodeInfo): String {
+        val texts = mutableListOf<String>()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            val t = node.text?.toString()?.trim()
+            if (!t.isNullOrEmpty() && t.length in 2..120) {
+                texts.add(t)
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return texts.joinToString(" ")
+    }
 
     private fun trySendGreetingOrWelcome(root: AccessibilityNodeInfo): Boolean {
         val editText = findFirstEditableNode(root) ?: return false
@@ -59,12 +104,12 @@ class BotAccessibilityService : AccessibilityService() {
             editText.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
             handler.postDelayed({
                 rootInActiveWindow?.let { freshRoot ->
-                    tryClickByText(freshRoot, listOf("发送", "Send"))
+                    tryClickByText(freshRoot, listOf("发送", "Send", "确定", "OK"))
                 }
             }, 600L)
             return true
         }
-        return tryClickByText(root, listOf("发送", "Send"))
+        return tryClickByText(root, listOf("发送", "Send", "确定", "OK"))
     }
 
     private fun tryClickNextNearbyUser(root: AccessibilityNodeInfo): Boolean {
@@ -72,33 +117,43 @@ class BotAccessibilityService : AccessibilityService() {
         queue.add(root)
         while (queue.isNotEmpty()) {
             val node = queue.removeFirst()
-            val text = node.text?.toString()?.trim().orEmpty()
-
-            if (text.length in 1..25 && !greetedNames.contains(text)) {
-                val lower = text.lowercase()
-                val isUiLabel = lower in setOf(
-                    "附近的人", "nearby", "people nearby", "发现", "discover",
-                    "聊天", "chats", "通讯录", "contacts", "我", "me", "发送", "send"
-                )
-                if (!isUiLabel) {
-                    val shouldSkip = BotConfig.filterCnEn && BotConfig.containsChineseOrEnglish(text)
-                    if (shouldSkip) {
-                        greetedNames.add(text)
-                    } else {
-                        val clickable = findClickableParent(node)
-                        if (clickable != null) {
-                            greetedNames.add(text)
-                            return clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+            if (node.isClickable && node.childCount >= 1) {
+                val combined = collectNodeTexts(node).trim()
+                if (combined.isNotEmpty() && !processedProfiles.contains(combined)) {
+                    val lower = combined.lowercase()
+                    val isNavBar = lower in setOf("附近的人", "nearby", "发现", "discover", "聊天", "chats", "我", "me")
+                    if (!isNavBar) {
+                        if (passesGreetingFilter(combined)) {
+                            processedProfiles.add(combined)
+                            return node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                        } else {
+                            processedProfiles.add(combined)
                         }
                     }
                 }
             }
-
             for (i in 0 until node.childCount) {
                 node.getChild(i)?.let { queue.add(it) }
             }
         }
         return false
+    }
+
+    private fun collectNodeTexts(root: AccessibilityNodeInfo): String {
+        val sb = StringBuilder()
+        val queue = ArrayDeque<AccessibilityNodeInfo>()
+        queue.add(root)
+        while (queue.isNotEmpty()) {
+            val node = queue.removeFirst()
+            node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let {
+                if (sb.isNotEmpty()) sb.append(' ')
+                sb.append(it)
+            }
+            for (i in 0 until node.childCount) {
+                node.getChild(i)?.let { queue.add(it) }
+            }
+        }
+        return sb.toString()
     }
 
     private fun tryClickByText(root: AccessibilityNodeInfo, targets: List<String>): Boolean {
