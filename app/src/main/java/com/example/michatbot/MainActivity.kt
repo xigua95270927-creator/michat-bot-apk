@@ -47,12 +47,19 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        val cbFilter = CheckBox(this).apply {
-            text = "筛选：昵称含中文或英文时不打招呼"
-            isChecked = BotConfig.filterCnEn
+        val cbRequireCn = CheckBox(this).apply {
+            text = "筛选：简介/招呼需含中文才加好友（无中文或英文跳过）"
+            isChecked = BotConfig.requireChineseBio
             setPadding(0, 24, 0, 8)
         }
-        root.addView(cbFilter)
+        root.addView(cbRequireCn)
+
+        addLabel("附近的人/打招呼筛选关键词（逗号隔开，留空不限制）：")
+        val etGreetingFilter = EditText(this).apply {
+            setText(BotConfig.greetingFilterKeywords)
+            hint = "例如：交友,聊天,找对象"
+        }
+        root.addView(etGreetingFilter)
 
         addLabel("附近的人打招呼内容：")
         val etNearby = EditText(this).apply {
@@ -77,13 +84,18 @@ class MainActivity : AppCompatActivity() {
         }
         root.addView(etKeywords)
 
+        fun syncConfig() {
+            BotConfig.requireChineseBio = cbRequireCn.isChecked
+            BotConfig.greetingFilterKeywords = etGreetingFilter.text.toString().trim()
+            BotConfig.nearbyGreeting = etNearby.text.toString().trim()
+            BotConfig.friendWelcome = etWelcome.text.toString().trim()
+            BotConfig.keywordRulesRaw = etKeywords.text.toString()
+        }
+
         val btnSave = Button(this).apply {
             text = "保存配置"
             setOnClickListener {
-                BotConfig.filterCnEn = cbFilter.isChecked
-                BotConfig.nearbyGreeting = etNearby.text.toString().trim()
-                BotConfig.friendWelcome = etWelcome.text.toString().trim()
-                BotConfig.keywordRulesRaw = etKeywords.text.toString()
+                syncConfig()
                 BotConfig.save(this@MainActivity)
                 Toast.makeText(this@MainActivity, "配置已保存", Toast.LENGTH_SHORT).show()
             }
@@ -93,10 +105,7 @@ class MainActivity : AppCompatActivity() {
         val btnToggle = Button(this).apply {
             text = if (BotConfig.isRunning) "运行中（点击停止）" else "点击启动自动化"
             setOnClickListener {
-                BotConfig.filterCnEn = cbFilter.isChecked
-                BotConfig.nearbyGreeting = etNearby.text.toString().trim()
-                BotConfig.friendWelcome = etWelcome.text.toString().trim()
-                BotConfig.keywordRulesRaw = etKeywords.text.toString()
+                syncConfig()
                 BotConfig.isRunning = !BotConfig.isRunning
                 BotConfig.save(this@MainActivity)
                 text = if (BotConfig.isRunning) "运行中（点击停止）" else "点击启动自动化"
