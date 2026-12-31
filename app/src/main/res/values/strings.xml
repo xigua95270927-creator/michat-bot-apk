@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="accessibility_service_desc">用于在 MiChat 中自动回复、打招呼与执行主动任务</string>
+</resources>
