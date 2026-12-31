@@ -8,10 +8,11 @@ object BotConfig {
     const val KEY_NEARBY_GREETING = "nearby_greeting"
     const val KEY_FRIEND_WELCOME = "friend_welcome"
     const val KEY_KEYWORDS = "keywords_rules"
-    const val KEY_FILTER_CN_EN = "filter_cn_en"
+    const val KEY_REQUIRE_CHINESE = "require_chinese_bio"
 
     var isRunning: Boolean = false
-    var filterCnEn: Boolean = true
+    // 开启后：简介/招呼里必须包含中文才加好友；无中文或英文直接跳过
+    var requireChineseBio: Boolean = true
     var nearbyGreeting: String = "Hi!"
     var friendWelcome: String = "Thanks for adding me!"
     var keywordRulesRaw: String = "hello=Hi there!\n你好=你好呀"
@@ -19,7 +20,7 @@ object BotConfig {
     fun load(context: Context) {
         val sp = context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE)
         isRunning = sp.getBoolean(KEY_RUNNING, false)
-        filterCnEn = sp.getBoolean(KEY_FILTER_CN_EN, true)
+        requireChineseBio = sp.getBoolean(KEY_REQUIRE_CHINESE, true)
         nearbyGreeting = sp.getString(KEY_NEARBY_GREETING, nearbyGreeting) ?: nearbyGreeting
         friendWelcome = sp.getString(KEY_FRIEND_WELCOME, friendWelcome) ?: friendWelcome
         keywordRulesRaw = sp.getString(KEY_KEYWORDS, keywordRulesRaw) ?: keywordRulesRaw
@@ -28,7 +29,7 @@ object BotConfig {
     fun save(context: Context) {
         context.getSharedPreferences(PREF_NAME, Context.MODE_PRIVATE).edit()
             .putBoolean(KEY_RUNNING, isRunning)
-            .putBoolean(KEY_FILTER_CN_EN, filterCnEn)
+            .putBoolean(KEY_REQUIRE_CHINESE, requireChineseBio)
             .putString(KEY_NEARBY_GREETING, nearbyGreeting)
             .putString(KEY_FRIEND_WELCOME, friendWelcome)
             .putString(KEY_KEYWORDS, keywordRulesRaw)
@@ -47,8 +48,8 @@ object BotConfig {
             }
     }
 
-    fun containsChineseOrEnglish(text: String): Boolean {
-        val regex = Regex("[\\u4e00-\\u9fa5a-zA-Z]")
-        return regex.containsMatchIn(text)
+    /** 仅判断是否包含中文（不含中文或纯英文都会返回 false） */
+    fun containsChinese(text: String): Boolean {
+        return Regex("[\\u4e00-\\u9fa5]").containsMatchIn(text)
     }
 }
